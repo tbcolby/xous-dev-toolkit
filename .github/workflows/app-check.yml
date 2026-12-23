@@ -36,6 +36,9 @@ jobs:
         with: { workspaces: xous-core }
       - name: Xous toolchain (xtask needs it to generate the GAM app table)
         working-directory: xous-core
-        run: cargo xtask install-toolkit
+        # GitHub refuses some of these downloads when many repos build at once.
+        run: |
+          for wait in 60 180 420; do cargo xtask install-toolkit && exit 0; sleep $wait; done
+          cargo xtask install-toolkit
       - name: 10/10 gate (build, clippy, host tests, lint)
         run: toolkit/bin/integrate --xous-root xous-core --grade -v app
