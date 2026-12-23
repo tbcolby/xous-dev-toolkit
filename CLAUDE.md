@@ -52,6 +52,7 @@ Every screen needs an exit reachable with Backspace or F4.
 - `xous::destroy_server` is `unsafe`; wrap it with a safety comment.
 
 **Drawing**
+- Start with `screen.buffered()` and keep drawing whole frames: only the differences are painted, a fraction of the work. Call `invalidate()` on every Redraw and FocusChange, and never draw through `gam()` on a buffered screen. Costs and measurements: the end of `agents/graphics.md`.
 - `TextView::invert` is ignored for app canvases (trust level). Show selection with a border or marker.
 - Call `gam.redraw()` once per frame, after drawing.
 
