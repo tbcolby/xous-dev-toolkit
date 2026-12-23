@@ -11,6 +11,9 @@
 //! * When the user locks or unlocks a basis, every cached value may be stale or
 //!   may belong to a basis that just closed. Call [`watch_bases`] once and reload
 //!   your cache when its message arrives. Do not cache secrets across that event.
+//! * Only one program at a time can list keys; the others get `PermissionDenied`.
+//!   [`Store::keys`] waits its turn. If it still fails, that is not an empty
+//!   dictionary: say so, and don't write.
 //! * Errors are `std::io::Error`. `NotFound` is a normal "no record yet".
 
 use std::io::{ErrorKind, Read, Write};
@@ -20,6 +23,9 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Longest key name the PDDB takes.
 const MAX_KEY: usize = 94;
+/// How often, and how far apart, to ask for the keys while another program lists its own.
+const LIST_TRIES: u32 = 20;
+const LIST_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub type Result<T> = std::io::Result<T>;
 
@@ -121,12 +127,7 @@ impl Store {
 
     /// Finish or undo a save that was cut short.
     fn recover(&self) -> Result<()> {
-        let spares = match self.pddb.list_keys(&self.dict, None) {
-            Ok(v) => v,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        for spare in spares.iter().filter(|k| k.ends_with(SPARE)) {
+        for spare in self.list()?.iter().filter(|k| k.ends_with(SPARE)) {
             let Some(basis) = self.basis_of(spare)? else { continue };
             if let Some(bytes) = self.read_raw(spare)?.as_deref().and_then(unseal) {
                 log::info!("finishing a save that was cut short");
@@ -154,10 +155,22 @@ impl Store {
     pub fn keys(&self) -> Result<Vec<String>> {
         // A basis opened since `open` may hold a save that was cut short.
         self.recover()?;
-        match self.pddb.list_keys(&self.dict, None) {
-            Ok(v) => Ok(v.into_iter().filter(|k| !k.ends_with(SPARE)).collect()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e),
+        Ok(self.list()?.into_iter().filter(|k| !k.ends_with(SPARE)).collect())
+    }
+
+    /// Every key, spares too. The PDDB lists keys for one program at a time and
+    /// turns the others away, so ask again for up to two seconds.
+    fn list(&self) -> Result<Vec<String>> {
+        let mut left = LIST_TRIES;
+        loop {
+            match self.pddb.list_keys(&self.dict, None) {
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(e) if e.kind() == ErrorKind::PermissionDenied && left > 1 => {
+                    left -= 1;
+                    std::thread::sleep(LIST_WAIT);
+                }
+                done => return done,
+            }
         }
     }
 
