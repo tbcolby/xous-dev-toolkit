@@ -18,6 +18,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4
         with: { path: app }
@@ -36,7 +37,8 @@ jobs:
         with: { workspaces: xous-core }
       - name: Xous toolchain (xtask needs it to generate the GAM app table)
         working-directory: xous-core
-        # GitHub refuses some of these downloads when many repos build at once.
+        # GitHub limits how often a shared runner may look up releases without a token.
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: |
           for wait in 60 180 420; do cargo xtask install-toolkit && exit 0; sleep $wait; done
           cargo xtask install-toolkit
