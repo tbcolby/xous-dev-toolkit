@@ -60,9 +60,9 @@ impl Screen {
         self.gam.draw_rectangle(self.gid, Rectangle::new_with_style(tl, br, style)).ok();
     }
 
-    /// Outline a rectangle.
+    /// Outline a rectangle. Never fills: `list` draws it over the row's text.
     pub fn frame(&self, tl: Point, br: Point, width: isize) {
-        let style = DrawStyle::new(PixelColor::Light, PixelColor::Dark, width);
+        let style = DrawStyle { fill_color: None, stroke_color: Some(PixelColor::Dark), stroke_width: width };
         self.gam.draw_rectangle(self.gid, Rectangle::new_with_style(tl, br, style)).ok();
     }
 
