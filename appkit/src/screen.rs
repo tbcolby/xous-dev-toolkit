@@ -78,7 +78,8 @@ impl Screen {
         self.fill(p, p, c);
     }
 
-    /// Draw text inside a box. Returns the height actually used.
+    /// Draw text inside a box, clearing the box first. Returns the height the text
+    /// actually used, not the height of the box.
     pub fn text_in(&self, tl: Point, br: Point, style: GlyphStyle, text: &str) -> isize {
         let mut tv = TextView::new(self.gid, TextBounds::BoundingBox(Rectangle::new(tl, br)));
         tv.style = style;
@@ -87,7 +88,12 @@ impl Screen {
         tv.margin = Point::new(0, 0);
         write!(tv.text, "{}", text).ok();
         self.gam.post_textview(&mut tv).ok();
-        tv.bounds_computed.map(|r| r.br.y - r.tl.y).unwrap_or(br.y - tl.y)
+        // `bounds_computed` is no use here: for a `BoundingBox` GAM hands back the
+        // whole box, however short the text. The cursor is where the text ended.
+        match tv.bounds_computed {
+            Some(_) => (tv.cursor.pt.y + tv.cursor.line_height as isize).min(br.y - tl.y),
+            None => br.y - tl.y, // nothing was drawn (not on screen)
+        }
     }
 
     /// Draw a single line of text at `y`, full width.
