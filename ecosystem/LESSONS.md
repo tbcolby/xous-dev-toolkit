@@ -32,6 +32,14 @@ Format: **Lesson** · what happened · what changed in the toolkit.
 26. **`cargo test` in `core/` needs the parent package to have a target.** During a rebuild, write a stub `src/main.rs` before testing core.
 9. **Run the gate early, not just at the end.** Gate failures found at the end cost a full rebuild cycle each. Run `bin/lint` and `core` tests continuously; run `--grade` after the shell compiles.
 
+27. **Test on Xous itself, not on a stand-in.** `para` returned the height of its box, not of the text, so on a device every screen with more than one paragraph lost all but the first. Hosted builds, unit tests and the browser stand-in all missed it. · Toolkit: `text_in` uses the text cursor.
+28. **Measure before optimising.** Emulators, maths and game logic were suspected; the time was in wiping the screen (183 ms) and redrawing lists (313 ms). · Toolkit: `Screen::buffered`, cost table in `agents/graphics.md`.
+29. **Cut the power on purpose.** Nobody had tried it, and the documented way to replace a key lost data 9 times in 10. · Toolkit: `Store::write_bytes` is safe now, see `agents/storage.md`.
+30. **Check that signs exist in the device's fonts.** Backspace's sign (U+232B) showed as a broken character in seven apps. · Toolkit: lint rule `missing-sign`.
+31. **Anyone's redraw can swallow yours.** GAM ignores a redraw within 33 ms of the last one from any process. If the status bar redraws while an app is drawing, the screen shows half a frame until its next tick, up to a second later. · Toolkit: `Screen::flush` asks once more when drawing has settled.
+32. **Don't build a list of everything you will draw.** An app has 512 KB. A busy fractal's list of runs asked for 192 KB in one piece and the app died. Hand `fill_rects` an iterator. · Pattern: `Render::runs` in flames.
+33. **Measured text that overflows lies about where it ended.** The cursor goes back to the left edge. Check `TextView::overflow` before trusting `cursor`. · Toolkit: `Screen` does.
+
 ## Patterns (use these, don't reinvent)
 
 | Need | Use | Reference |

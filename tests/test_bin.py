@@ -200,6 +200,17 @@ def test_lint_template_is_clean(tmp_path):
     assert lint.lint_repo(tmp_path / "precursor-lint-check") == []
 
 
+def test_lint_finds_signs_the_device_cannot_draw(tmp_path):
+    repo = tmp_path / "app"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "app.rs").write_text(
+        'let a = "\u23ce ok \u00b7 \u2191\u2193 \u2026";\n'
+        'let b = "\u232b back"; // \u232b in a comment is fine\n'
+        "// \u232b\n", encoding="utf-8")
+    f = [x for x in lint.lint_repo(repo) if x["rule"] == "missing-sign"]
+    assert [x["line"] for x in f] == [2]
+
+
 def test_lint_skips_cfg_test_module_files_and_esc_in_tables(tmp_path):
     repo = tmp_path / "precursor-y"
     (repo / "src").mkdir(parents=True)

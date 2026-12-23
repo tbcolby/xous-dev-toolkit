@@ -500,3 +500,7 @@ Provide to Build/Testing:
 ## Alternative: `std::fs` paths (device and Renode only)
 
 The PDDB also implements `std::fs` for paths of the form `dict:key` (Xous Book ch09-04). It's lighter for simple blobs but only accurate on hardware and Renode (hosted mode differs), and has no truncate-on-open, rename or copy. Stick to `appkit::store` unless you need `std::fs` interop. Name limits: dictionary 110 bytes, key 94 bytes (`services/pddb/src/api.rs:29,31`).
+
+## When the battery dies in the middle of a save
+
+A key can't be shortened, so replacing one means deleting and recreating it. Cutting the power at 24 moments during saves done that way lost or broke the value in 22 of them (Xous `31fbe23`, emulated flash). `Store::write_bytes` therefore writes the new value to a spare key with a checksum first, then replaces the old one, then drops the spare; `Store::open` and `Store::keys` finish what was interrupted. 84 of 84 cuts kept a whole value, the old one or the new one. It takes about twice as long. Never delete a key and write it again yourself, and don't end a key name with `~new`.

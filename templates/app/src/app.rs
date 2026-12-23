@@ -143,7 +143,7 @@ impl App {
     pub fn draw(&mut self) {
         self.screen.clear();
         let top = self.screen.header("{{display}}");
-        let bottom = self.screen.footer("↑↓ move · ⏎ +1 · F1 reset · ⌫ back");
+        let bottom = self.screen.footer("↑↓ move · ⏎ +1 · F1 reset · Backspace leave");
         let labels: Vec<String> = (0..self.tally.len()).map(|i| self.tally.label(i)).collect();
         let status_h = if self.status.is_empty() { 0 } else { self.screen.line_height(GlyphStyle::Small) };
         self.visible_rows = self.screen.list(top, bottom - status_h, &labels, &self.list);

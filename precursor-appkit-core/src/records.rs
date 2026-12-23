@@ -54,6 +54,33 @@ impl<T> Default for Loaded<T> {
     fn default() -> Self { Self { items: Vec::new(), unreadable: 0 } }
 }
 
+/// Ending of the spare key a save goes to first. Not for names of your own.
+pub const SPARE: &str = "~new";
+
+pub fn spare_name(key: &str) -> String { format!("{key}{SPARE}") }
+
+/// `bytes` with a length and checksum behind them, so that [`unseal`] can tell a
+/// whole one from one that was cut short.
+pub fn seal(bytes: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(bytes.len() + 12);
+    v.extend_from_slice(bytes);
+    v.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    v.extend_from_slice(&fnv64(bytes).to_le_bytes());
+    v
+}
+
+/// What was sealed, or `None` if any of it is missing or wrong.
+pub fn unseal(v: &[u8]) -> Option<&[u8]> {
+    let (bytes, tail) = v.split_at(v.len().checked_sub(12)?);
+    let same = tail[..4] == (bytes.len() as u32).to_le_bytes() && tail[4..] == fnv64(bytes).to_le_bytes();
+    same.then_some(bytes)
+}
+
+/// FNV-1a. Finds accidents, not forgeries.
+fn fnv64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +111,25 @@ mod tests {
         assert!(!is_key("c.", "c.deadbeef"));
         assert!(!is_key("c.", "x.deadbeef00000001"));
         assert!(is_key("", "0123456789abcdef"));
+    }
+
+    #[test]
+    fn a_sealed_value_survives_whole_or_not_at_all() {
+        for len in [0usize, 1, 12, 300] {
+            let v: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+            let s = seal(&v);
+            assert_eq!(unseal(&s), Some(&v[..]));
+            for cut in 0..s.len() {
+                assert_eq!(unseal(&s[..cut]), None, "{len} cut at {cut}");
+                let mut bad = s.clone();
+                bad[cut] ^= 0x10;
+                assert_eq!(unseal(&bad), None, "{len} changed at {cut}");
+                let mut blank = s.clone();
+                blank[cut..].fill(0);
+                assert!(unseal(&blank).is_none_or(|b| b == v), "{len} blank from {cut}");
+            }
+        }
+        assert_eq!(unseal(&[0; 40]), None);
+        assert_eq!(unseal(&[0xff; 40]), None);
     }
 }

@@ -15,7 +15,11 @@
 
 use std::io::{ErrorKind, Read, Write};
 
+use precursor_appkit_core::records::{seal, spare_name, unseal, SPARE};
 use serde::{de::DeserializeOwned, Serialize};
+
+/// Longest key name the PDDB takes.
+const MAX_KEY: usize = 94;
 
 pub type Result<T> = std::io::Result<T>;
 
@@ -31,7 +35,11 @@ impl Store {
     pub fn open(dict: &str) -> Self {
         let pddb = pddb::Pddb::new();
         pddb.is_mounted_blocking();
-        Self { pddb, dict: dict.to_string() }
+        let store = Self { pddb, dict: dict.to_string() };
+        if let Err(e) = store.recover() {
+            log::warn!("couldn't tidy up {}: {:?}", dict, e.kind());
+        }
+        store
     }
 
     /// Load a record. `Ok(None)` if it doesn't exist; `Err` if it exists but
@@ -52,7 +60,9 @@ impl Store {
     }
 
     /// Raw read of a whole key. `Ok(None)` if missing.
-    pub fn read_bytes(&self, key: &str) -> Result<Option<Vec<u8>>> {
+    pub fn read_bytes(&self, key: &str) -> Result<Option<Vec<u8>>> { self.read_raw(key) }
+
+    fn read_raw(&self, key: &str) -> Result<Option<Vec<u8>>> {
         let mut k = match self.pddb.get(&self.dict, key, None, false, false, None, None::<fn()>) {
             Ok(k) => k,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -74,25 +84,59 @@ impl Store {
         self.write_bytes(key, &bytes)
     }
 
-    /// Replace a key's bytes: delete in its current basis, recreate there, write, sync.
-    /// New keys go to the most recently opened basis (shown by [`Store::target_basis`]).
+    /// Replace a key's bytes, in the basis it lives in. New keys go to the most
+    /// recently opened basis (shown by [`Store::target_basis`]).
+    ///
+    /// Safe against the battery running out halfway: the new bytes first go to a
+    /// spare key with a checksum, and only then replace the old ones. Whatever the
+    /// moment, the next [`Store::open`] or read finds the old value or the new one.
     pub fn write_bytes(&self, key: &str, bytes: &[u8]) -> Result<()> {
         let basis = self.basis_of(key)?;
-        if let Some(b) = basis.as_deref() {
-            self.pddb.delete_key(&self.dict, key, Some(b))?;
+        let spare = spare_name(key);
+        // Too long a name for a spare.
+        if spare.len() > MAX_KEY {
+            return self.put(key, basis.as_deref(), basis.is_some(), bytes);
         }
-        let mut k = self.pddb.get(
-            &self.dict,
-            key,
-            basis.as_deref(),
-            true,
-            true,
-            Some(bytes.len().max(1)),
-            None::<fn()>,
-        )?;
+        // Normally there is no spare. If there is, finish that save first.
+        let left = self.basis_of(&spare)?.is_some();
+        if left {
+            self.recover()?;
+        }
+        self.put(&spare, basis.as_deref(), false, &seal(bytes))?;
+        self.put(key, basis.as_deref(), basis.is_some(), bytes)?;
+        // No sync: a spare that comes back is the same as what was just written.
+        self.pddb.delete_key(&self.dict, &spare, basis.as_deref())
+    }
+
+    /// Delete and recreate, the only way to shorten a key, and write it out.
+    fn put(&self, key: &str, basis: Option<&str>, exists: bool, bytes: &[u8]) -> Result<()> {
+        if exists {
+            self.pddb.delete_key(&self.dict, key, basis)?;
+        }
+        let mut k = self.pddb.get(&self.dict, key, basis, true, true, Some(bytes.len().max(1)), None::<fn()>)?;
         k.write_all(bytes)?;
         drop(k);
         self.pddb.sync()
+    }
+
+    /// Finish or undo a save that was cut short.
+    fn recover(&self) -> Result<()> {
+        let spares = match self.pddb.list_keys(&self.dict, None) {
+            Ok(v) => v,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        for spare in spares.iter().filter(|k| k.ends_with(SPARE)) {
+            let Some(basis) = self.basis_of(spare)? else { continue };
+            if let Some(bytes) = self.read_raw(spare)?.as_deref().and_then(unseal) {
+                log::info!("finishing a save that was cut short");
+                let key = &spare[..spare.len() - SPARE.len()];
+                self.put(key, Some(&basis), self.basis_of(key)?.is_some(), bytes)?;
+            }
+            self.pddb.delete_key(&self.dict, spare, Some(&basis))?;
+            self.pddb.sync()?;
+        }
+        Ok(())
     }
 
     /// Delete a record. Missing keys are not an error.
@@ -108,8 +152,10 @@ impl Store {
 
     /// Names of all keys in the dictionary (union view). Empty if the dict doesn't exist.
     pub fn keys(&self) -> Result<Vec<String>> {
+        // A basis opened since `open` may hold a save that was cut short.
+        self.recover()?;
         match self.pddb.list_keys(&self.dict, None) {
-            Ok(v) => Ok(v),
+            Ok(v) => Ok(v.into_iter().filter(|k| !k.ends_with(SPARE)).collect()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(e),
         }

@@ -592,3 +592,37 @@ Provide to Build/Testing:
 ## App menus (`menu_matic`)
 
 For an F1-style menu use `gam::menu_matic` (`services/gam/src/menu.rs:511`) with `MenuItem { name, action_conn, action_opcode, action_payload, close_on_select }` (name ≤ 64 bytes; payloads are scalar-only), then `gam.raise_menu(name)`. The menu needs its own `UxType::Menu` context, which means a `submenu` count in the app's manifest entry (see `agents/build.md`). A modal or menu takes focus: expect `Background` then `Foreground`, and redraw on return.
+
+## What drawing costs
+
+Measured on Xous `31fbe23` running in an emulator that counts instructions, at the device's 100 MHz with a perfect cache. A real Precursor is slower.
+
+| Call | Time |
+|---|---|
+| `Screen::clear` (336x503) | 183 ms |
+| `Screen::list`, full screen | 313 ms |
+| Filled 100x100 rectangle | 11.5 ms (about 1.1 µs a pixel) |
+| One small rectangle, on its own | 0.47 ms |
+| 32 small rectangles in one `fill_rects` | 1.1 ms |
+| 32 lines of 30 pixels / 300 pixels | 2.0 / 8.5 ms |
+| One character / 40 characters of text | 1.2 / 8.2 ms |
+| 400 characters, wrapped | 112 ms |
+| 10,000 multiply-adds: `i32` / `f32` | 1.8 / 13.3 ms |
+| 10,000 `u64` divisions | 20 ms |
+| `Store::write_bytes`, 800 bytes / 15 KB | 350 / 920 ms |
+| Looking for a PDDB key that isn't there | 22 ms |
+
+What follows from it:
+
+1. **Use a buffered screen.** `app::App::new(reg.screen.buffered(), ..)`, then keep drawing whole frames: `clear`, text, shapes, `flush`. Only what changed is sent. In four apps a key press went from 520 to 630 ms of work down to 40 to 65.
+2. **Call `screen.invalidate()` on every `Redraw` and `FocusChange`** message, before drawing. Something else was on the screen. See the template's `main.rs`.
+3. Don't draw through `screen.gam()` on a buffered screen: the next flush wouldn't know.
+4. Batch: `fill_rects`, `lines` and `circles` send 32 shapes a message.
+5. A grey made of stripes takes far fewer rectangles than one made of dots.
+6. GAM drops a redraw within 33 ms of the last one. `flush` waits that out, so the last picture always shows; don't try for more than 30 pictures a second.
+7. No `f32` in a loop that runs per pixel or per frame. Use `fixed`.
+8. Save at a pause, on leaving and on Background, not on every key press.
+
+`text_in` and `para` return the height the text used. `TextView::bounds_computed` doesn't: for a `BoundingBox` it is the whole box. Use `cursor.pt.y + cursor.line_height`.
+
+`draw_bitmap` is behind a feature that device images don't turn on. It works in the hosted build only.
