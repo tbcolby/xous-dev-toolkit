@@ -39,7 +39,8 @@ fn com_demo(xns: &xous_names::XousNames) -> Result<(), xous::Error> {
     // ssid_scan_updated()/ssid_fetch_as_string() are #[deprecated]; read the aggregated
     // scan results from the connection manager instead.
     com.set_ssid_scanning(true)?;
-    let netmgr = net::NetManager::new();
+    let mut network: Option<net::NetManager> = None;
+    let netmgr = network.get_or_insert_with(net::NetManager::new);
     let (ssids, scan_state) = netmgr.wifi_get_ssid_list()?;
     for r in &ssids {
         log::info!("  {} (rssi -{} dBm)", r.name, r.rssi); // rssi is reported as a positive u8

@@ -215,12 +215,18 @@ fn spawn_tcp_receiver(cid: xous::CID, port: u16) {
     });
 }
 
-fn wifi_check() {
-    let netmgr = net::NetManager::new();
-    if let Some(ipv4) = netmgr.get_ipv4_config() {
-        log::info!("Connected, IP: {:?}", ipv4.addr);
-    } else {
-        log::warn!("No network connection");
+struct Online {
+    network: Option<net::NetManager>,
+}
+
+impl Online {
+    fn wifi_check(&mut self) {
+        let netmgr = self.network.get_or_insert_with(net::NetManager::new);
+        if let Some(ipv4) = netmgr.get_ipv4_config() {
+            log::info!("Connected, IP: {:?}", ipv4.addr);
+        } else {
+            log::warn!("No network connection");
+        }
     }
 }
 

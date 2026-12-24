@@ -112,7 +112,9 @@ let _rev = com.wifi_reset()?;   // reset the WF200 (recovers from stuck states);
 scan results from the connection manager instead:
 ```rust
 com.set_ssid_scanning(true)?;
-let netmgr = net::NetManager::new();
+// `network: Option<net::NetManager>` in the app. Never let the last one drop: that cuts the
+// connection std's sockets use (agents/networking.md, "One NetManager, kept").
+let netmgr = network.get_or_insert_with(net::NetManager::new);
 let (ssids, scan_state) = netmgr.wifi_get_ssid_list()?; // (Vec<SsidRecord>, ScanState)
 for r in &ssids {
     log::info!("  {} (rssi -{} dBm)", r.name, r.rssi); // rssi is reported as a positive u8
@@ -124,7 +126,7 @@ com.set_ssid_scanning(false)?;
 The type is `net::NetManager` (constructor takes no args). State updates arrive as **memory**
 messages carrying `com::WlanStatusIpc`, not scalars.
 ```rust
-let mut netmgr = net::NetManager::new();
+let mut netmgr = net::NetManager::new(); // keep it as long as the app runs
 
 // Subscribe (needs &mut self; one subscription per NetManager)
 netmgr.wifi_state_subscribe(xous::connect(sid)?, AppOp::WifiChanged.to_u32().unwrap())?;

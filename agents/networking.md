@@ -363,8 +363,9 @@ Subsequent requests use the cached trust.
 For WiFi hardware control (scanning, enable/disable), see the **System Agent** (`agents/system.md`).
 
 ```rust
-// Check if WiFi is connected using the net service
-let netmgr = net::NetManager::new(); // no args; NOT net::Net::new(&xns)
+// Check if WiFi is connected using the net service.
+// `network` is a field of the app: Option<net::NetManager>. See "One NetManager, kept" below.
+let netmgr = self.network.get_or_insert_with(net::NetManager::new); // no args; NOT net::Net::new(&xns)
 
 if let Some(ipv4) = netmgr.get_ipv4_config() {
     log::info!("Connected, IP: {:?}", ipv4.addr);
@@ -374,6 +375,30 @@ if let Some(ipv4) = netmgr.get_ipv4_config() {
     // Use cached data or queue request
 }
 ```
+
+### One NetManager, kept
+
+**Never let the last `net::NetManager` of a process drop. Make one when it is first needed and keep
+it in the app for as long as the app runs.** Not `net::NetManager::new().get_ipv4_config()` as a
+temporary: that cuts the connection `std::net` uses.
+
+Why: the kernel gives a process one connection per server, whoever asks. `std::net` looks its
+connection to the net service up once and keeps the number for good. `NetManager` gets the same
+number, and when the last one drops, `NetConn`'s drop (`services/net/src/lib.rs`) disconnects it.
+From then on every socket call of the process goes to a dead connection: `bind` and `accept` fail or
+panic, also in threads that never saw the manager. The panic takes the whole app with it.
+
+It hides well. If the manager is dropped before `std::net` is used for the first time, `std` gets a
+fresh connection and the first listener works; the second time the app asks for its address the
+connection is cut. An app that asks while it listens, for example on each redraw, dies at once. A
+host build shows nothing, because there is no net service. So test on Xous in an emulator: open the
+listener, make a real exchange, close it, do that again, then leave the app, come back, and do it a
+third time. Four apps failed that and pass it now (2026-12-23).
+
+By its source the same holds for the other connections `std` keeps (read, not tried):
+`ticktimer_server::Ticktimer` (`thread::sleep`, `Instant`, `Mutex`), `xous_names::XousNames` (the
+first use of `std::net` and of DNS) and `dns::Dns`. Keep one of each that the app uses. An app on
+the kit has the first two: `main` keeps `XousNames`, and the appkit's `Screen` keeps a `Ticktimer`.
 
 ## Offline-First Patterns
 
@@ -461,6 +486,7 @@ serde_json = "1.0"
 - [ ] Timeouts set on all connections
 - [ ] Errors handled gracefully (no panics)
 - [ ] Network operations in background threads
+- [ ] One `net::NetManager`, made at first need and never dropped while the app runs
 - [ ] Main thread notified via messages
 - [ ] Retry logic for transient failures
 - [ ] User feedback during network operations
